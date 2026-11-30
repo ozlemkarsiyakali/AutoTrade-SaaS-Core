@@ -61,11 +61,10 @@ public class TokenService : ITokenService
         };
     }
 
+   
     private static string CreateRefreshToken()
-    {
-        var numberBytes = new byte[32];
-        using var rng = RandomNumberGenerator.Create();
-        rng.GetBytes(numberBytes);
-        return Convert.ToBase64String(numberBytes);
-    }
+    => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
+    public string HashToken(string token)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 }

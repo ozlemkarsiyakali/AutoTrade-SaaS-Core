@@ -6,7 +6,6 @@ using AutoTrade.Application;
 using AutoTrade.Application.Configuration;
 using AutoTrade.Domain.Entities;
 using AutoTrade.Application.Interfaces;
-using AutoTrade.Application.Interfaces;
 using AutoTrade.Application.Validators;
 using AutoTrade.Infrastructure;
 using AutoTrade.Infrastructure.Persistence;

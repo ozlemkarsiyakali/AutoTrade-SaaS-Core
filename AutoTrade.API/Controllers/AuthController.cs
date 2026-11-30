@@ -28,4 +28,18 @@ public class AuthController : ControllerBase
         var result = await _authService.RegisterAsync(registerDto);
         return StatusCode(result.StatusCode, result);
     }
+
+    [HttpPost("refresh")]
+    public async Task<IActionResult> Refresh([FromBody] RefreshTokenDto dto)
+    {
+        var result = await _authService.RefreshAsync(dto);
+        return StatusCode(result.StatusCode, result);
+    }
+
+    [HttpPost("logout")]
+    public async Task<IActionResult> Logout([FromBody] RefreshTokenDto dto)
+    {
+        var result = await _authService.LogoutAsync(dto);
+        return result.IsSuccessful ? NoContent() : StatusCode(result.StatusCode, result);
+    }
 }
