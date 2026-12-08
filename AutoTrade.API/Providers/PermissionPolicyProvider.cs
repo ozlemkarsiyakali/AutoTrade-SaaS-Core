@@ -16,6 +16,7 @@ public class PermissionPolicyProvider : IAuthorizationPolicyProvider
     public Task<AuthorizationPolicy?> GetPolicyAsync(string policyName)
     {
         var policy = new AuthorizationPolicyBuilder();
+        policy.RequireAuthenticatedUser(); // token yoksa 403 değil 401 dönsün
         policy.AddRequirements(new PermissionRequirement(policyName));
         return Task.FromResult<AuthorizationPolicy?>(policy.Build());
     }

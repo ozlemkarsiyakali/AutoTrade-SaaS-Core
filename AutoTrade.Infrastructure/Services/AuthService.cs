@@ -14,12 +14,10 @@ public class AuthService : IAuthService
     private readonly IGenericRepository<User> _userRepository;
     private readonly IGenericRepository<AppRole> _roleRepository;
     private readonly IGenericRepository<AppUserRole> _userRoleRepository;
+    private readonly IGenericRepository<RefreshToken> _refreshTokenRepository;
     private readonly ITokenService _tokenService;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IPasswordHasher<User> _passwordHasher;
-    private readonly IGenericRepository<RefreshToken> _refreshTokenRepository;
-    // constructor parametresi: IGenericRepository<RefreshToken> refreshTokenRepository
-    // gövdede: _refreshTokenRepository = refreshTokenRepository;
 
     public AuthService(
         IGenericRepository<User> userRepository,
@@ -38,6 +36,7 @@ public class AuthService : IAuthService
         _unitOfWork = unitOfWork;
         _passwordHasher = passwordHasher;
     }
+
     public async Task<ResponseDto<TokenDto>> LoginAsync(LoginDto loginDto)
     {
         if (loginDto == null || string.IsNullOrWhiteSpace(loginDto.Email) || string.IsNullOrEmpty(loginDto.Password))
@@ -118,10 +117,6 @@ public class AuthService : IAuthService
         return ResponseDto<UserDto>.Success(userDto, StatusCodes.Status201Created);
     }
 
-    private static ResponseDto<TokenDto> InvalidCredentials()
-    {
-        return ResponseDto<TokenDto>.Fail("E-posta veya şifre hatalı.", StatusCodes.Status401Unauthorized);
-    }
     public async Task<ResponseDto<TokenDto>> RefreshAsync(RefreshTokenDto dto)
     {
         if (string.IsNullOrWhiteSpace(dto?.RefreshToken))
@@ -202,6 +197,9 @@ public class AuthService : IAuthService
         }
         await _unitOfWork.CommitAsync();
     }
+
+    private static ResponseDto<TokenDto> InvalidCredentials()
+        => ResponseDto<TokenDto>.Fail("E-posta veya şifre hatalı.", StatusCodes.Status401Unauthorized);
 
     private static ResponseDto<TokenDto> InvalidRefreshToken()
         => ResponseDto<TokenDto>.Fail("Geçersiz veya süresi dolmuş refresh token.", StatusCodes.Status401Unauthorized);

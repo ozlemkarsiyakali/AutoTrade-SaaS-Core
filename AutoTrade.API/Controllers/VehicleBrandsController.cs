@@ -1,3 +1,5 @@
+using AutoTrade.API.Filters;
+using AutoTrade.Application.Constants;
 using AutoTrade.Application.DTOs;
 using AutoTrade.Application.Interfaces;
 using AutoTrade.Application.Mappings;
@@ -18,6 +20,7 @@ public class VehicleBrandsController : ControllerBase
     }
 
     [HttpGet]
+    [HasPermission(Permissions.VehicleBrands.Read)]
     public async Task<IActionResult> GetAll()
     {
         var brands = await _service.GetAllAsync();
@@ -25,6 +28,7 @@ public class VehicleBrandsController : ControllerBase
     }
 
     [HttpGet("{id}")]
+    [HasPermission(Permissions.VehicleBrands.Read)]
     public async Task<IActionResult> GetById(Guid id)
     {
         var brand = await _service.GetByIdAsync(id);
@@ -35,6 +39,7 @@ public class VehicleBrandsController : ControllerBase
     }
 
     [HttpPost]
+    [HasPermission(Permissions.VehicleBrands.Create)]
     public async Task<IActionResult> Create(CreateVehicleBrandDto dto)
     {
         var brand = dto.ToEntity();
@@ -43,6 +48,7 @@ public class VehicleBrandsController : ControllerBase
     }
 
     [HttpPut]
+    [HasPermission(Permissions.VehicleBrands.Update)]
     public async Task<IActionResult> Update(UpdateVehicleBrandDto dto)
     {
         var brand = await _service.GetByIdAsync(dto.Id);
@@ -55,6 +61,7 @@ public class VehicleBrandsController : ControllerBase
     }
 
     [HttpDelete("{id}")]
+    [HasPermission(Permissions.VehicleBrands.Delete)]
     public async Task<IActionResult> Delete(Guid id)
     {
         var brand = await _service.GetByIdAsync(id);

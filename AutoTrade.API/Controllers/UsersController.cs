@@ -1,6 +1,8 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using AutoTrade.API.Filters;
+using AutoTrade.Application.Constants;
 using AutoTrade.Application.DTOs;
 using AutoTrade.Application.Interfaces;
+using Microsoft.AspNetCore.Mvc;
 
 namespace AutoTrade.API.Controllers;
 
@@ -14,7 +16,9 @@ public class UserController : ControllerBase
     {
         _userService = userService;
     }
+
     [HttpPost]
+    [HasPermission(Permissions.Users.Create)]
     public async Task<IActionResult> Create([FromBody] UserCreateDto dto)
     {
         var result = await _userService.CreateUserAsync(dto);
@@ -26,6 +30,7 @@ public class UserController : ControllerBase
     }
 
     [HttpGet("{id:guid}")]
+    [HasPermission(Permissions.Users.Read)]
     public async Task<IActionResult> GetById(Guid id)
     {
         var result = await _userService.GetByIdAsync(id);
@@ -33,6 +38,7 @@ public class UserController : ControllerBase
     }
 
     [HttpGet]
+    [HasPermission(Permissions.Users.Read)]
     public async Task<IActionResult> GetAll()
     {
         var result = await _userService.GetAllAsync();

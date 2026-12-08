@@ -1,65 +1,31 @@
 ﻿using AutoTrade.Application.Constants;
 using AutoTrade.Domain.Entities;
 using AutoTrade.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace AutoTrade.Infrastructure.Seeds;
 
 public static class AppDbContextSeed
 {
-    public static async Task SeedAsync(AppDbContext context)
+    public static async Task SeedAsync(
+        AppDbContext context,
+        IPasswordHasher<User> passwordHasher,
+        string? adminEmail,
+        string? adminPassword)
     {
-        // 1. SuperAdmin Rolü
-        var superAdminRole = await context.Set<AppRole>().FirstOrDefaultAsync(r => r.Name == "SuperAdmin" && !r.IsDeleted);
-        if (superAdminRole == null)
-        {
-            superAdminRole = new AppRole
-            {
-                Id = Guid.NewGuid(),
-                Name = "SuperAdmin",
-                Description = "Tam yetkili sistem yöneticisi Appden gelen"
-            };
-            await context.Set<AppRole>().AddAsync(superAdminRole);
-        }
-
-        // 2. Admin Rolü
-        var adminRole = await context.Set<AppRole>().FirstOrDefaultAsync(r => r.Name == "Admin" && !r.IsDeleted);
-        if (adminRole == null)
-        {
-            adminRole = new AppRole
-            {
-                Id = Guid.NewGuid(),
-                Name = "Admin",
-                Description = "Yönetici rolü"
-            };
-            await context.Set<AppRole>().AddAsync(adminRole);
-        }
-
-        // 3. User Rolü (Kayıt olan kullanıcılara varsayılan atanan rol)
-        var userRole = await context.Set<AppRole>().FirstOrDefaultAsync(r => r.Name == "User" && !r.IsDeleted);
-        if (userRole == null)
-        {
-            userRole = new AppRole
-            {
-                Id = Guid.NewGuid(),
-                Name = "User",
-                Description = "Standart kullanıcı rolü"
-            };
-            await context.Set<AppRole>().AddAsync(userRole);
-        }
-
-        // Rollerin veritabanına yansımasını sağlayalım
+        var superAdminRole = await EnsureRoleAsync(context, "SuperAdmin", "Tam yetkili sistem yöneticisi");
+        await EnsureRoleAsync(context, "Admin", "Yönetici rolü");
+        await EnsureRoleAsync(context, "User", "Standart kullanıcı rolü");
         await context.SaveChangesAsync();
 
-        // 4. SuperAdmin İçin Tüm İzinleri (Permissions) Ekle
+        // SuperAdmin rolüne tüm izinler
         var existingClaims = await context.Set<AppRoleClaim>()
             .Where(c => c.RoleId == superAdminRole.Id && !c.IsDeleted)
             .Select(c => c.ClaimValue)
             .ToListAsync();
 
-        var allPermissions = Permissions.GetAllPermissions();
-
-        foreach (var permission in allPermissions)
+        foreach (var permission in Permissions.GetAllPermissions())
         {
             if (!existingClaims.Contains(permission))
             {
@@ -71,7 +37,50 @@ public static class AppDbContextSeed
                 });
             }
         }
-
         await context.SaveChangesAsync();
+
+        // İlk SuperAdmin kullanıcısı: e-posta ve şifre user-secrets'tan gelir, kodda YOK.
+        if (string.IsNullOrWhiteSpace(adminEmail) || string.IsNullOrWhiteSpace(adminPassword))
+            return;
+
+        var hasSuperAdmin = await context.Set<AppUserRole>()
+            .AnyAsync(ur => ur.RoleId == superAdminRole.Id && !ur.IsDeleted);
+        if (hasSuperAdmin)
+            return; // zaten bir SuperAdmin var, şifreye dokunma
+
+        var email = adminEmail.Trim().ToLowerInvariant();
+        var user = await context.Set<User>().FirstOrDefaultAsync(u => u.Email == email);
+        if (user == null)
+        {
+            user = new User
+            {
+                Id = Guid.NewGuid(),
+                FirstName = "Sistem",
+                LastName = "Yöneticisi",
+                Email = email,
+                IsActive = true
+            };
+            user.PasswordHash = passwordHasher.HashPassword(user, adminPassword);
+            await context.Set<User>().AddAsync(user);
+        }
+
+        await context.Set<AppUserRole>().AddAsync(new AppUserRole
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            RoleId = superAdminRole.Id
+        });
+        await context.SaveChangesAsync();
+    }
+
+    private static async Task<AppRole> EnsureRoleAsync(AppDbContext context, string name, string description)
+    {
+        var role = await context.Set<AppRole>().FirstOrDefaultAsync(r => r.Name == name && !r.IsDeleted);
+        if (role == null)
+        {
+            role = new AppRole { Id = Guid.NewGuid(), Name = name, Description = description };
+            await context.Set<AppRole>().AddAsync(role);
+        }
+        return role;
     }
 }
