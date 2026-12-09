@@ -1,7 +1,6 @@
 ﻿using AutoTrade.Application.DTOs;
-using AutoTrade.Domain.Entities;
 using AutoTrade.Application.Interfaces;
-using Microsoft.AspNetCore.Http;
+using AutoTrade.Domain.Entities;
 using Microsoft.Extensions.Caching.Distributed;
 using System.Text.Json;
 
@@ -14,19 +13,25 @@ public class RoleService : IRoleService
     private readonly IGenericRepository<AppUserRole> _userRoleRepository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IDistributedCache _cache;
+    private readonly IPrivilegeGuard _privilegeGuard;
+    private readonly ICurrentUserService _currentUser;
 
     public RoleService(
         IGenericRepository<AppRole> roleRepository,
         IGenericRepository<AppRoleClaim> roleClaimRepository,
         IGenericRepository<AppUserRole> userRoleRepository,
         IUnitOfWork unitOfWork,
-        IDistributedCache cache)
+        IDistributedCache cache,
+        IPrivilegeGuard privilegeGuard,
+        ICurrentUserService currentUser)
     {
         _roleRepository = roleRepository;
         _roleClaimRepository = roleClaimRepository;
         _userRoleRepository = userRoleRepository;
         _unitOfWork = unitOfWork;
         _cache = cache;
+        _privilegeGuard = privilegeGuard;
+        _currentUser = currentUser;
     }
 
     public async Task<CustomResponseDto<List<RoleDto>>> GetAllRolesAsync()
@@ -77,6 +82,11 @@ public class RoleService : IRoleService
         {
             return CustomResponseDto<RoleDto>.Fail(400, "Rol adı boş olamaz.");
         }
+
+        // Yetki kontrolü: geçersiz izin ya da sahip olunmayan izin olamaz
+        var denied = await _privilegeGuard.CheckCanGrantPermissionsAsync(createRoleDto.Permissions);
+        if (denied != null)
+            return CustomResponseDto<RoleDto>.Fail(denied.Value.StatusCode, denied.Value.Message);
 
         // Mükerrer Rol İsmi Kontrolü
         var existingRoles = await _roleRepository.FindAsync(r =>
@@ -130,6 +140,16 @@ public class RoleService : IRoleService
         if (role == null)
             return CustomResponseDto<NoContentDto>.Fail(404, "Role not found.");
 
+        // Yetki kontrolü 1: mevcut rol, çağıranın sahip olmadığı izinler içeriyorsa dokunamaz
+        var deniedManage = await _privilegeGuard.CheckCanManageRolesAsync(new[] { role.Id });
+        if (deniedManage != null)
+            return CustomResponseDto<NoContentDto>.Fail(deniedManage.Value.StatusCode, deniedManage.Value.Message);
+
+        // Yetki kontrolü 2: yeni izin listesi geçerli ve çağıranın izinlerinin alt kümesi olmalı
+        var deniedGrant = await _privilegeGuard.CheckCanGrantPermissionsAsync(updateRoleDto.Permissions);
+        if (deniedGrant != null)
+            return CustomResponseDto<NoContentDto>.Fail(deniedGrant.Value.StatusCode, deniedGrant.Value.Message);
+
         // Rol güncellemede mükerrer isim kontrolü (Kendi ID'si hariç)
         var nameCheck = await _roleRepository.FindAsync(r =>
             r.Id != updateRoleDto.Id &&
@@ -182,6 +202,11 @@ public class RoleService : IRoleService
         if (role == null || role.IsDeleted)
             return CustomResponseDto<NoContentDto>.Fail(404, "Role not found.");
 
+        // Yetki kontrolü: sizden daha yetkili bir rol silinemez
+        var denied = await _privilegeGuard.CheckCanManageRolesAsync(new[] { id });
+        if (denied != null)
+            return CustomResponseDto<NoContentDto>.Fail(denied.Value.StatusCode, denied.Value.Message);
+
         role.IsDeleted = true;
         role.UpdatedAt = DateTime.UtcNow;
 
@@ -195,7 +220,19 @@ public class RoleService : IRoleService
 
     public async Task<CustomResponseDto<NoContentDto>> AssignRoleToUserAsync(AssignRoleToUserDto assignRoleToUserDto)
     {
+        // Kural: kimse kendi rollerini değiştiremez
+        if (assignRoleToUserDto.UserId == _currentUser.UserId)
+            return CustomResponseDto<NoContentDto>.Fail(403, "Kendi rollerinizi değiştiremezsiniz.");
+
+        var newRoleIds = assignRoleToUserDto.RoleIds.Distinct().ToList();
         var existingUserRoles = await _userRoleRepository.FindAsync(x => x.UserId == assignRoleToUserDto.UserId && !x.IsDeleted);
+
+        // Kural: verilecek roller çağıranın izinlerini aşamaz
+        var denied = await _privilegeGuard.CheckCanManageRolesAsync(newRoleIds);
+        // Kural: hedef kullanıcının mevcut rolleri de çağıranı aşamaz (sizden yetkili birinin rolünü alamazsınız)
+        denied ??= await _privilegeGuard.CheckCanManageRolesAsync(existingUserRoles.Select(x => x.RoleId), mustExist: false);
+        if (denied != null)
+            return CustomResponseDto<NoContentDto>.Fail(denied.Value.StatusCode, denied.Value.Message);
 
         foreach (var userRole in existingUserRoles)
         {
@@ -204,10 +241,11 @@ public class RoleService : IRoleService
             _userRoleRepository.Update(userRole);
         }
 
-        foreach (var roleId in assignRoleToUserDto.RoleIds.Distinct())
+        foreach (var roleId in newRoleIds)
         {
             await _userRoleRepository.AddAsync(new AppUserRole
             {
+                Id = Guid.NewGuid(),
                 UserId = assignRoleToUserDto.UserId,
                 RoleId = roleId
             });

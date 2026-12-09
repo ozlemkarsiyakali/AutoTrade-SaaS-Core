@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using AutoTrade.Application.DTOs;
+using Microsoft.AspNetCore.Mvc;
 
 namespace AutoTrade.API.Controllers;
 
@@ -6,6 +7,15 @@ namespace AutoTrade.API.Controllers;
 [ApiController]
 public class CustomBaseController : ControllerBase
 {
+    [NonAction]
+    public IActionResult CreateActionResult<T>(CustomResponseDto<T> response)
+    {
+        if (response.StatusCode == 204)
+            return NoContent();
+
+        return new ObjectResult(response) { StatusCode = response.StatusCode };
+    }
+
     [NonAction]
     public IActionResult CreateActionResult<T>(T data, int statusCode = 200)
     {
