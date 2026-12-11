@@ -1,4 +1,6 @@
-﻿using AutoTrade.Application.DTOs;
+﻿using AutoTrade.API.Filters;
+using AutoTrade.Application.Constants;
+using AutoTrade.Application.DTOs;
 using AutoTrade.Application.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 
@@ -16,6 +18,7 @@ public class RolesController : CustomBaseController
     }
 
     [HttpGet]
+    [HasPermission(Permissions.Roles.Read)]
     public async Task<IActionResult> GetAll()
     {
         var response = await _roleService.GetAllRolesAsync();
@@ -23,6 +26,7 @@ public class RolesController : CustomBaseController
     }
 
     [HttpGet("{id:guid}")]
+    [HasPermission(Permissions.Roles.Read)]
     public async Task<IActionResult> GetById(Guid id)
     {
         var response = await _roleService.GetRoleByIdAsync(id);
@@ -30,6 +34,7 @@ public class RolesController : CustomBaseController
     }
 
     [HttpPost]
+    [HasPermission(Permissions.Roles.Create)]
     public async Task<IActionResult> Create(CreateRoleDto createRoleDto)
     {
         var response = await _roleService.CreateRoleAsync(createRoleDto);
@@ -37,6 +42,7 @@ public class RolesController : CustomBaseController
     }
 
     [HttpPut]
+    [HasPermission(Permissions.Roles.Update)]
     public async Task<IActionResult> Update(UpdateRoleDto updateRoleDto)
     {
         var response = await _roleService.UpdateRoleAsync(updateRoleDto);
@@ -44,6 +50,7 @@ public class RolesController : CustomBaseController
     }
 
     [HttpDelete("{id:guid}")]
+    [HasPermission(Permissions.Roles.Delete)]
     public async Task<IActionResult> Delete(Guid id)
     {
         var response = await _roleService.DeleteRoleAsync(id);
@@ -51,6 +58,7 @@ public class RolesController : CustomBaseController
     }
 
     [HttpPost("assign-role")]
+    [HasPermission(Permissions.Roles.Assign)]
     public async Task<IActionResult> AssignRole(AssignRoleToUserDto assignRoleToUserDto)
     {
         var response = await _roleService.AssignRoleToUserAsync(assignRoleToUserDto);
@@ -58,6 +66,7 @@ public class RolesController : CustomBaseController
     }
 
     [HttpGet("user-permissions/{userId:guid}")]
+    [HasPermission(Permissions.Roles.Read)]
     public async Task<IActionResult> GetUserPermissions(Guid userId)
     {
         var response = await _roleService.GetUserPermissionsAsync(userId);

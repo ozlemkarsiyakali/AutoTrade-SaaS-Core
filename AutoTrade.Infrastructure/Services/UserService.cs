@@ -1,6 +1,6 @@
 ﻿using AutoTrade.Application.DTOs;
-using AutoTrade.Domain.Entities;
 using AutoTrade.Application.Interfaces;
+using AutoTrade.Domain.Entities;
 using Microsoft.AspNetCore.Identity;
 
 namespace AutoTrade.Infrastructure.Services;
@@ -12,25 +12,30 @@ public class UserService : IUserService
     private readonly IGenericRepository<AppUserRole> _userRoleRepository;
     private readonly IPasswordHasher<User> _passwordHasher;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IPrivilegeGuard _privilegeGuard;
 
     public UserService(
         IGenericRepository<User> userRepository,
         IGenericRepository<AppRole> roleRepository,
         IGenericRepository<AppUserRole> userRoleRepository,
         IPasswordHasher<User> passwordHasher,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IPrivilegeGuard privilegeGuard)
     {
         _userRepository = userRepository;
         _roleRepository = roleRepository;
         _userRoleRepository = userRoleRepository;
         _passwordHasher = passwordHasher;
         _unitOfWork = unitOfWork;
+        _privilegeGuard = privilegeGuard;
     }
 
     public async Task<CustomResponseDto<UserDto>> CreateUserAsync(UserCreateDto dto)
     {
-        // 1. Email kontrolü (Silinmişler dahil veya hariç)
-        var existingUser = await _userRepository.FindAsync(x => x.Email.ToLower() == dto.Email.ToLower() && !x.IsDeleted);
+        var email = dto.Email.Trim().ToLowerInvariant();
+
+        // 1. Email kontrolü
+        var existingUser = await _userRepository.FindAsync(x => x.Email == email && !x.IsDeleted);
         if (existingUser.Any())
             return CustomResponseDto<UserDto>.Fail(400, "Bu e-posta adresi zaten kullanılmaktadır.");
 
@@ -39,24 +44,29 @@ public class UserService : IUserService
         if (role == null || role.IsDeleted)
             return CustomResponseDto<UserDto>.Fail(404, "Belirtilen rol bulunamadı.");
 
-        // 3. Kullanıcı oluşturma
+        // 3. Yetki kontrolü: sahip olmadığınız izinleri içeren bir rolle kullanıcı açamazsınız
+        var denied = await _privilegeGuard.CheckCanManageRolesAsync(new[] { role.Id });
+        if (denied != null)
+            return CustomResponseDto<UserDto>.Fail(denied.Value.StatusCode, denied.Value.Message);
+
+        // 4. Kullanıcı oluşturma
         var newUser = new User
         {
             Id = Guid.NewGuid(),
             FirstName = dto.FirstName,
             LastName = dto.LastName,
-            Email = dto.Email,
-            CreatedAt = DateTime.UtcNow, 
+            Email = email,
+            CreatedAt = DateTime.UtcNow,
         };
 
         newUser.PasswordHash = _passwordHasher.HashPassword(newUser, dto.Password);
 
         await _userRepository.AddAsync(newUser);
 
-        // 4. Rol ataması
+        // 5. Rol ataması
         await _userRoleRepository.AddAsync(new AppUserRole
         {
-            Id = Guid.NewGuid(), // AppUserRole BaseEntity'den türuyorsa Id atanmalı
+            Id = Guid.NewGuid(),
             UserId = newUser.Id,
             RoleId = role.Id
         });
@@ -75,6 +85,7 @@ public class UserService : IUserService
 
         return CustomResponseDto<UserDto>.Success(201, userDto);
     }
+
     public async Task<CustomResponseDto<UserDto>> GetByIdAsync(Guid id)
     {
         var user = await _userRepository.GetByIdAsync(id);

@@ -14,6 +14,7 @@ public class AuthService : IAuthService
     private readonly IGenericRepository<User> _userRepository;
     private readonly IGenericRepository<AppRole> _roleRepository;
     private readonly IGenericRepository<AppUserRole> _userRoleRepository;
+    private readonly IGenericRepository<RefreshToken> _refreshTokenRepository;
     private readonly ITokenService _tokenService;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IPasswordHasher<User> _passwordHasher;
@@ -22,6 +23,7 @@ public class AuthService : IAuthService
         IGenericRepository<User> userRepository,
         IGenericRepository<AppRole> roleRepository,
         IGenericRepository<AppUserRole> userRoleRepository,
+        IGenericRepository<RefreshToken> refreshTokenRepository,
         ITokenService tokenService,
         IUnitOfWork unitOfWork,
         IPasswordHasher<User> passwordHasher)
@@ -29,6 +31,7 @@ public class AuthService : IAuthService
         _userRepository = userRepository;
         _roleRepository = roleRepository;
         _userRoleRepository = userRoleRepository;
+        _refreshTokenRepository = refreshTokenRepository;
         _tokenService = tokenService;
         _unitOfWork = unitOfWork;
         _passwordHasher = passwordHasher;
@@ -57,6 +60,8 @@ public class AuthService : IAuthService
         }
 
         var token = _tokenService.CreateToken(user);
+        await AddRefreshTokenAsync(user.Id, token);
+        await _unitOfWork.CommitAsync();
         return ResponseDto<TokenDto>.Success(token, StatusCodes.Status200OK);
     }
 
@@ -112,8 +117,90 @@ public class AuthService : IAuthService
         return ResponseDto<UserDto>.Success(userDto, StatusCodes.Status201Created);
     }
 
-    private static ResponseDto<TokenDto> InvalidCredentials()
+    public async Task<ResponseDto<TokenDto>> RefreshAsync(RefreshTokenDto dto)
     {
-        return ResponseDto<TokenDto>.Fail("E-posta veya şifre hatalı.", StatusCodes.Status401Unauthorized);
+        if (string.IsNullOrWhiteSpace(dto?.RefreshToken))
+            return ResponseDto<TokenDto>.Fail("Refresh token zorunludur.", StatusCodes.Status400BadRequest);
+
+        var hash = _tokenService.HashToken(dto.RefreshToken);
+        var stored = (await _refreshTokenRepository.FindAsync(t => t.TokenHash == hash)).FirstOrDefault();
+
+        if (stored == null)
+            return InvalidRefreshToken();
+
+        if (stored.RevokedAt != null)
+        {
+            // Döndürülmüş (rotated) bir token tekrar kullanıldı: çalınmış olabilir, tüm oturumları kapat
+            if (stored.ReplacedByTokenId != null)
+                await RevokeAllActiveAsync(stored.UserId);
+
+            return InvalidRefreshToken();
+        }
+
+        if (DateTime.UtcNow >= stored.ExpiresAt)
+            return InvalidRefreshToken();
+
+        var user = await _userRepository.GetByIdAsync(stored.UserId);
+        if (user == null || !user.IsActive)
+            return InvalidRefreshToken();
+
+        var newToken = _tokenService.CreateToken(user);
+        var newEntity = await AddRefreshTokenAsync(user.Id, newToken);
+
+        stored.RevokedAt = DateTime.UtcNow;
+        stored.ReplacedByTokenId = newEntity.Id;
+        _refreshTokenRepository.Update(stored);
+
+        await _unitOfWork.CommitAsync();
+        return ResponseDto<TokenDto>.Success(newToken, StatusCodes.Status200OK);
     }
+
+    public async Task<ResponseDto<NoContentDto>> LogoutAsync(RefreshTokenDto dto)
+    {
+        if (!string.IsNullOrWhiteSpace(dto?.RefreshToken))
+        {
+            var hash = _tokenService.HashToken(dto.RefreshToken);
+            var stored = (await _refreshTokenRepository.FindAsync(t => t.TokenHash == hash)).FirstOrDefault();
+
+            if (stored != null && stored.RevokedAt == null)
+            {
+                stored.RevokedAt = DateTime.UtcNow;
+                _refreshTokenRepository.Update(stored);
+                await _unitOfWork.CommitAsync();
+            }
+        }
+
+        // Token bulunsa da bulunmasa da aynı yanıt (bilgi sızdırmamak için)
+        return ResponseDto<NoContentDto>.Success(StatusCodes.Status204NoContent);
+    }
+
+    private async Task<RefreshToken> AddRefreshTokenAsync(Guid userId, TokenDto token)
+    {
+        var entity = new RefreshToken
+        {
+            Id = Guid.NewGuid(),
+            UserId = userId,
+            TokenHash = _tokenService.HashToken(token.RefreshToken),
+            ExpiresAt = token.RefreshTokenExpiration
+        };
+        await _refreshTokenRepository.AddAsync(entity);
+        return entity;
+    }
+
+    private async Task RevokeAllActiveAsync(Guid userId)
+    {
+        var active = await _refreshTokenRepository.FindAsync(t => t.UserId == userId && t.RevokedAt == null);
+        foreach (var t in active)
+        {
+            t.RevokedAt = DateTime.UtcNow;
+            _refreshTokenRepository.Update(t);
+        }
+        await _unitOfWork.CommitAsync();
+    }
+
+    private static ResponseDto<TokenDto> InvalidCredentials()
+        => ResponseDto<TokenDto>.Fail("E-posta veya şifre hatalı.", StatusCodes.Status401Unauthorized);
+
+    private static ResponseDto<TokenDto> InvalidRefreshToken()
+        => ResponseDto<TokenDto>.Fail("Geçersiz veya süresi dolmuş refresh token.", StatusCodes.Status401Unauthorized);
 }

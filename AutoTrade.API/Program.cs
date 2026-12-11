@@ -6,7 +6,6 @@ using AutoTrade.Application;
 using AutoTrade.Application.Configuration;
 using AutoTrade.Domain.Entities;
 using AutoTrade.Application.Interfaces;
-using AutoTrade.Application.Interfaces;
 using AutoTrade.Application.Validators;
 using AutoTrade.Infrastructure;
 using AutoTrade.Infrastructure.Persistence;
@@ -23,6 +22,8 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using System.IdentityModel.Tokens.Jwt;
 using System.Text;
+using AutoTrade.API.Services;
+
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -53,18 +54,24 @@ builder.Services.AddScoped(typeof(IService<>), typeof(Service<>));
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<IRoleService, RoleService>();
 
-// Auth & Token Servis DI Kayıtları (EKLENDİ)
+// Auth & Token Servis DI Kayıtları
 builder.Services.AddScoped<ITokenService, TokenService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 
-
 builder.Services.AddScoped<IUserService, UserService>();
-
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
+builder.Services.AddScoped<IPrivilegeGuard, PrivilegeGuard>();
 // Custom Permission Policy DI Kayıtları
 builder.Services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
 builder.Services.AddScoped<IAuthorizationHandler, PermissionHandler>();
 builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
-// 5. Swagger & Bearer JWT Konfigürasyonu (GÜNCELLENDİ)
+
+// Varsayılan reddet: [AllowAnonymous] ya da [HasPermission] olmayan her uç nokta giriş ister.
+builder.Services.AddAuthorizationBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+
+// 5. Swagger & Bearer JWT Konfigürasyonu
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
@@ -77,11 +84,11 @@ builder.Services.AddSwaggerGen(c =>
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         Name = "Authorization",
-        Type = SecuritySchemeType.ApiKey,
-        Scheme = "Bearer",
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
         BearerFormat = "JWT",
         In = ParameterLocation.Header,
-        Description = "JWT Token değerinizi girin. Örnek: Bearer eyJhbGciOi..."
+        Description = "Sadece accessToken değerini yapıştırın (başına Bearer yazmayın)."
     });
 
     c.AddSecurityRequirement(new OpenApiSecurityRequirement
@@ -99,7 +106,6 @@ builder.Services.AddSwaggerGen(c =>
         }
     });
 });
-
 
 builder.Services.AddStackExchangeRedisCache(options =>
 {
@@ -141,18 +147,27 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
-// Authentication Middleware Eklendi (Sıralama Önemli!)
+// Sıralama önemli: önce kimlik, sonra yetki
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
 
-// SuperAdmin Role Setted & DB Migration
+// DB Migration + rol/izin/SuperAdmin seed
 using (var scope = app.Services.CreateScope())
 {
     var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>();
+
+    var adminEmail = app.Configuration["SeedAdmin:Email"];
+    var adminPassword = app.Configuration["SeedAdmin:Password"];
+    if (string.IsNullOrWhiteSpace(adminEmail) || string.IsNullOrWhiteSpace(adminPassword))
+    {
+        app.Logger.LogWarning("SeedAdmin:Email / SeedAdmin:Password tanımlı değil, ilk SuperAdmin oluşturulmayacak.");
+    }
+
     await context.Database.MigrateAsync();
-    await AppDbContextSeed.SeedAsync(context);
+    await AppDbContextSeed.SeedAsync(context, hasher, adminEmail, adminPassword);
 }
 
 app.Run();

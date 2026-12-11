@@ -19,7 +19,7 @@ public class AppDbContext : DbContext
     public DbSet<VehicleModel> VehicleModels => Set<VehicleModel>();
     public DbSet<VehicleModelNode> VehicleModelNodes => Set<VehicleModelNode>();
     public DbSet<VehicleType> VehicleTypes => Set<VehicleType>();
-
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
