@@ -38,6 +38,15 @@ var tokenOptions = builder.Configuration.GetSection("TokenOptions").Get<CustomTo
     ?? throw new InvalidOperationException("TokenOptions section is missing in appsettings.json");
 
 builder.Services.Configure<CustomTokenOptions>(builder.Configuration.GetSection("TokenOptions"));
+// Hatalı token ayarıyla uygulama hiç başlamasın
+if (Encoding.UTF8.GetByteCount(tokenOptions.SecurityKey) < 32)
+    throw new InvalidOperationException("TokenOptions:SecurityKey en az 32 byte olmalı. 'dotnet user-secrets set' ile ayarlayın.");
+if (string.IsNullOrWhiteSpace(tokenOptions.Issuer))
+    throw new InvalidOperationException("TokenOptions:Issuer boş olamaz.");
+if (tokenOptions.Audience.Count == 0)
+    throw new InvalidOperationException("TokenOptions:Audience en az bir değer içermelidir.");
+
+
 
 // 2. FluentValidation Kaydı
 builder.Services.AddValidatorsFromAssemblyContaining<CreateVehicleBrandDtoValidator>();
@@ -109,7 +118,8 @@ builder.Services.AddSwaggerGen(c =>
 
 builder.Services.AddStackExchangeRedisCache(options =>
 {
-    options.Configuration = builder.Configuration.GetConnectionString("Redis") ?? "localhost:6379";
+    options.Configuration = builder.Configuration.GetConnectionString("Redis")
+        ?? "localhost:6379,abortConnect=false,connectTimeout=1000,syncTimeout=1000,asyncTimeout=1000";
     options.InstanceName = "AutoTrade_";
 });
 

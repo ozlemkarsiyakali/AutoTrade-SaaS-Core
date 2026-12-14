@@ -2,6 +2,7 @@
 using AutoTrade.Application.Interfaces;
 using AutoTrade.Domain.Entities;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Logging;
 using System.Text.Json;
 
 namespace AutoTrade.Infrastructure.Services;
@@ -15,6 +16,7 @@ public class RoleService : IRoleService
     private readonly IDistributedCache _cache;
     private readonly IPrivilegeGuard _privilegeGuard;
     private readonly ICurrentUserService _currentUser;
+    private readonly ILogger<RoleService> _logger;
 
     public RoleService(
         IGenericRepository<AppRole> roleRepository,
@@ -23,7 +25,8 @@ public class RoleService : IRoleService
         IUnitOfWork unitOfWork,
         IDistributedCache cache,
         IPrivilegeGuard privilegeGuard,
-        ICurrentUserService currentUser)
+        ICurrentUserService currentUser,
+        ILogger<RoleService> logger)
     {
         _roleRepository = roleRepository;
         _roleClaimRepository = roleClaimRepository;
@@ -32,6 +35,7 @@ public class RoleService : IRoleService
         _cache = cache;
         _privilegeGuard = privilegeGuard;
         _currentUser = currentUser;
+        _logger = logger;
     }
 
     public async Task<CustomResponseDto<List<RoleDto>>> GetAllRolesAsync()
@@ -253,7 +257,7 @@ public class RoleService : IRoleService
 
         await _unitOfWork.CommitAsync();
 
-        await _cache.RemoveAsync($"user_permissions:{assignRoleToUserDto.UserId}");
+        await InvalidateUserCacheAsync(assignRoleToUserDto.UserId);
 
         return CustomResponseDto<NoContentDto>.Success(204);
     }
@@ -262,25 +266,41 @@ public class RoleService : IRoleService
     {
         string cacheKey = $"user_permissions:{userId}";
 
-        var cachedData = await _cache.GetStringAsync(cacheKey);
-        if (!string.IsNullOrEmpty(cachedData))
+        // 1. Önbellek (Redis). Ulaşılamazsa sessizce veritabanına düşeriz; önbellek zorunlu değildir.
+        try
         {
-            var permissionsFromCache = JsonSerializer.Deserialize<List<string>>(cachedData);
-            return CustomResponseDto<List<string>>.Success(200, permissionsFromCache ?? new());
+            var cachedData = await _cache.GetStringAsync(cacheKey);
+            if (!string.IsNullOrEmpty(cachedData))
+            {
+                var permissionsFromCache = JsonSerializer.Deserialize<List<string>>(cachedData);
+                return CustomResponseDto<List<string>>.Success(200, permissionsFromCache ?? new());
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "İzin önbelleği okunamadı, veritabanından okunuyor. UserId: {UserId}", userId);
         }
 
+        // 2. Veritabanı
         var userRoles = await _userRoleRepository.FindAsync(ur => ur.UserId == userId && !ur.IsDeleted);
         var userRoleIds = userRoles.Select(ur => ur.RoleId).ToList();
 
         var allClaims = await _roleClaimRepository.FindAsync(rc => userRoleIds.Contains(rc.RoleId) && !rc.IsDeleted);
         var permissions = allClaims.Select(rc => rc.ClaimValue).Distinct().ToList();
 
-        var cacheOptions = new DistributedCacheEntryOptions
+        // 3. Önbelleğe yazmayı dene (başarısız olursa yok say)
+        try
         {
-            AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(24)
-        };
-
-        await _cache.SetStringAsync(cacheKey, JsonSerializer.Serialize(permissions), cacheOptions);
+            var cacheOptions = new DistributedCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(24)
+            };
+            await _cache.SetStringAsync(cacheKey, JsonSerializer.Serialize(permissions), cacheOptions);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "İzin önbelleğine yazılamadı. UserId: {UserId}", userId);
+        }
 
         return CustomResponseDto<List<string>>.Success(200, permissions);
     }
@@ -292,7 +312,21 @@ public class RoleService : IRoleService
 
         foreach (var userId in affectedUserIds)
         {
+            await InvalidateUserCacheAsync(userId);
+        }
+    }
+
+    // Önbellek temizlenemezse hata sayılmaz: Redis zaten kapalıysa eski kayıt okunamaz,
+    // Redis'in açılışında kayıtlar süreleri dolana kadar kalabilir (en çok 24 saat).
+    private async Task InvalidateUserCacheAsync(Guid userId)
+    {
+        try
+        {
             await _cache.RemoveAsync($"user_permissions:{userId}");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "İzin önbelleği temizlenemedi. UserId: {UserId}", userId);
         }
     }
 }
